@@ -59,6 +59,7 @@ class AssistantService {
             model: primaryModel,
             temperature: options.temperature ?? 0.3,
             max_tokens: options.maxTokens ?? 2048,
+            ...(options.stream ? { stream: true } : {}),
         };
 
         try {
@@ -72,6 +73,52 @@ class AssistantService {
                     ...payload,
                     model: fallbackModel,
                 });
+            }
+            throw primaryErr;
+        }
+    }
+
+    async _consumeCompletionStream(messages, onUpdate, options = {}) {
+        const runWithModel = async (model) => {
+            const response = await this.groq.chat.completions.create({
+                messages,
+                model,
+                temperature: options.temperature ?? 0.3,
+                max_tokens: options.maxTokens ?? 2048,
+                stream: true,
+            });
+
+            if (response && typeof response[Symbol.asyncIterator] === 'function') {
+                let fullText = '';
+                for await (const chunk of response) {
+                    const delta = chunk?.choices?.[0]?.delta?.content || '';
+                    if (!delta) continue;
+                    fullText += delta;
+                    if (typeof onUpdate === 'function') {
+                        await onUpdate(fullText, delta);
+                    }
+                }
+                return fullText.trim();
+            }
+
+            const nonStreamText = response?.choices?.[0]?.message?.content?.trim() || '';
+            if (nonStreamText && typeof onUpdate === 'function') {
+                await onUpdate(nonStreamText, nonStreamText);
+            }
+            return nonStreamText;
+        };
+
+        const primaryModel = this.config.groqModel;
+        const fallbackModel = this.config.groqFallbackModel;
+
+        try {
+            return await runWithModel(primaryModel);
+        } catch (primaryErr) {
+            if (fallbackModel && fallbackModel !== primaryModel) {
+                this.logger.warn(
+                    `Primary Groq stream "${primaryModel}" failed (${primaryErr.message}). Falling back to "${fallbackModel}".`
+                );
+                return await runWithModel(fallbackModel);
             }
             throw primaryErr;
         }
@@ -125,7 +172,7 @@ class AssistantService {
         }
     }
 
-    async answer(userId, question, meta = {}) {
+    async _prepareMessages(userId, question, meta = {}) {
         const user = this.storage.ensureUser(userId, meta);
         const lang = user.language || this.config.defaultLang;
 
@@ -136,14 +183,23 @@ class AssistantService {
         const history = this.trimMessagesByChars(recent, this.config.maxContextChars);
 
         const systemPrompt = this.buildSystemPrompt(lang, freshUser?.summary || '');
-        const messages = [
+        return [
             { role: 'system', content: systemPrompt },
             ...history,
             { role: 'user', content: question },
         ];
+    }
 
-        const completion = await this._createCompletion(messages);
-        const answerText = completion?.choices?.[0]?.message?.content?.trim();
+    async answer(userId, question, meta = {}, { onUpdate } = {}) {
+        const messages = await this._prepareMessages(userId, question, meta);
+
+        let answerText = '';
+        if (typeof onUpdate === 'function') {
+            answerText = await this._consumeCompletionStream(messages, onUpdate);
+        } else {
+            const completion = await this._createCompletion(messages);
+            answerText = completion?.choices?.[0]?.message?.content?.trim() || '';
+        }
 
         if (!answerText) {
             throw new Error('Groq API returned an empty response');

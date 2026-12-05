@@ -111,3 +111,50 @@ test('AssistantService summarizes overflow turns and falls back on primary model
         storage.close();
     }
 });
+
+test('AssistantService streams token deltas via onUpdate and saves final answer', async () => {
+    const storage = new MemoryStorage({ dbPath: ':memory:', defaultLang: 'ru' });
+    const knowledgeBase = new KnowledgeBase(path.resolve(__dirname, '..', 'system.txt'));
+    const updates = [];
+
+    const groqClient = {
+        chat: {
+            completions: {
+                async create(payload) {
+                    assert.equal(payload.stream, true);
+                    async function* chunkStream() {
+                        yield { choices: [{ delta: { content: 'Привет, ' } }] };
+                        yield { choices: [{ delta: { content: 'студент!' } }] };
+                    }
+                    return chunkStream();
+                },
+            },
+        },
+    };
+
+    try {
+        const assistant = new AssistantService({
+            groqClient,
+            storage,
+            knowledgeBase,
+            config: createTestConfig(),
+        });
+
+        const answer = await assistant.answer(
+            123,
+            'Салем!',
+            {},
+            {
+                onUpdate: async (partial) => {
+                    updates.push(partial);
+                },
+            }
+        );
+
+        assert.equal(answer, 'Привет, студент!');
+        assert.deepEqual(updates, ['Привет, ', 'Привет, студент!']);
+        assert.equal(storage.getMessageCount(123), 2);
+    } finally {
+        storage.close();
+    }
+});

@@ -5,7 +5,7 @@ const {
     getMainKeyboard,
     getInlineLangKeyboard,
 } = require('./i18n');
-const { editOrReplyFormatted } = require('./utils/telegram');
+const { createResponseStreamer } = require('./utils/telegram');
 
 function getUserMeta(ctx) {
     return {
@@ -133,29 +133,24 @@ function createBot({ config, storage, knowledgeBase, assistant, logger = console
             `[${new Date().toISOString()}] user=${userId} (@${meta.username || 'unknown'}) lang=${lang}: ${text}`
         );
 
-        let waitMsg = null;
-        try {
-            waitMsg = await ctx.reply(locale.thinking);
-            await ctx.sendChatAction('typing');
+        const streamer = createResponseStreamer(ctx, {
+            thinkingText: locale.thinking,
+            errorText: locale.error,
+        });
 
-            const answer = await assistant.answer(userId, text, meta);
-            await editOrReplyFormatted(ctx, waitMsg.message_id, answer);
+        try {
+            await streamer.start();
+
+            const answer = await assistant.answer(userId, text, meta, {
+                onUpdate: async (partialText) => {
+                    await streamer.push(partialText);
+                },
+            });
+
+            await streamer.finish(answer);
         } catch (error) {
             logger.error(`Failed to process message for user ${userId}:`, error);
-            if (waitMsg) {
-                try {
-                    await ctx.telegram.editMessageText(
-                        ctx.chat.id,
-                        waitMsg.message_id,
-                        null,
-                        locale.error
-                    );
-                } catch {
-                    await ctx.reply(locale.error).catch(() => {});
-                }
-            } else {
-                await ctx.reply(locale.error).catch(() => {});
-            }
+            await streamer.fail(locale.error);
         } finally {
             inFlightUsers.delete(userId);
         }
