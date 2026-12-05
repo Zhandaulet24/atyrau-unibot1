@@ -1,16 +1,20 @@
 {
   "name": "atyrau-university-bot",
-  "version": "1.0.0",
-  "description": "Telegram AI-ассистент для Атырауского университета с использованием Groq API",
+  "version": "2.0.0",
+  "description": "Telegram AI-ассистент для Атырауского университета им. Халела Досмухамедова с постоянной памятью диалогов и Groq API",
   "main": "index.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "dotenv": "^16.4.5",
-    "groq-sdk": "^0.3.3",
+    "dotenv": "^18.0.10",
+    "groq-sdk": "^1.6.0",
     "telegraf": "^4.16.3"
   },
-  "author": "",
   "license": "ISC"
 }
